@@ -5,77 +5,90 @@ namespace App\Services;
 use GuzzleHttp\Client;
 
 /**
- * Payment processing service
+ * Payment processing service - HTTP Adapter
  *
- * Handles payment transactions, card validation, and refunds.
- * This is a candidate for extraction into a dedicated microservice.
+ * This service has been migrated to a Node.js microservice.
+ * This adapter forwards requests to the payment-service microservice.
+ *
+ * Migration: PaymentProcessor extracted to payment-service (Node.js)
+ * PR: Migrate payment processing to independent microservice
  */
 class PaymentProcessor
 {
     private $httpClient;
-    private $notificationService;
+    private $paymentServiceUrl;
 
     public function __construct()
     {
-        $this->httpClient = new Client();
-        $this->notificationService = env('NOTIFICATION_SERVICE_URL', 'http://notification-service');
+        $this->httpClient = new Client([
+            'timeout' => 10,
+            'connect_timeout' => 5,
+        ]);
+        $this->paymentServiceUrl = env('PAYMENT_SERVICE_URL', 'http://payment-service:8005');
     }
 
     /**
-     * Process a payment transaction
+     * Process a payment transaction via payment-service
      *
      * @param array $paymentData Payment details (amount, card, etc.)
      * @return array Transaction result
      */
     public function processPayment(array $paymentData): array
     {
-        // Validate card
-        $validation = $this->validateCard($paymentData['card']);
-        if (!$validation['valid']) {
+        try {
+            $response = $this->httpClient->post(
+                $this->paymentServiceUrl . '/api/payments/charge',
+                [
+                    'json' => [
+                        'amount' => $paymentData['amount'],
+                        'card' => $paymentData['card'],
+                        'customer_email' => $paymentData['customer_email']
+                    ]
+                ]
+            );
+
+            $result = json_decode($response->getBody(), true);
+
+            return [
+                'success' => true,
+                'transaction_id' => $result['payment_id'],
+                'amount' => $result['amount'],
+                'timestamp' => time()
+            ];
+        } catch (\Exception $e) {
             return [
                 'success' => false,
-                'error' => 'Invalid card',
-                'details' => $validation
+                'error' => 'Payment service unavailable',
+                'details' => $e->getMessage()
             ];
         }
-
-        // Process payment (mock implementation)
-        $transactionId = uniqid('txn_');
-        $result = [
-            'success' => true,
-            'transaction_id' => $transactionId,
-            'amount' => $paymentData['amount'],
-            'timestamp' => time()
-        ];
-
-        // Send payment receipt notification
-        $this->sendPaymentReceipt($paymentData['customer_email'], $result);
-
-        return $result;
     }
 
     /**
-     * Validate credit card details
+     * Validate credit card details via payment-service
      *
      * @param array $card Card details (number, cvv, expiry)
      * @return array Validation result
      */
     public function validateCard(array $card): array
     {
-        // Basic validation logic
-        $isValid = strlen($card['number']) >= 13 &&
-                   strlen($card['cvv']) >= 3 &&
-                   !empty($card['expiry']);
+        try {
+            $response = $this->httpClient->post(
+                $this->paymentServiceUrl . '/api/payments/validate',
+                ['json' => ['card' => $card]]
+            );
 
-        return [
-            'valid' => $isValid,
-            'card_type' => $this->detectCardType($card['number']),
-            'last_four' => substr($card['number'], -4)
-        ];
+            return json_decode($response->getBody(), true);
+        } catch (\Exception $e) {
+            return [
+                'valid' => false,
+                'error' => 'Validation service unavailable'
+            ];
+        }
     }
 
     /**
-     * Process refund for a transaction
+     * Process refund for a transaction via payment-service
      *
      * @param string $transactionId Original transaction ID
      * @param float $amount Refund amount
@@ -83,66 +96,18 @@ class PaymentProcessor
      */
     public function refund(string $transactionId, float $amount): array
     {
-        // Mock refund processing
-        return [
-            'success' => true,
-            'refund_id' => uniqid('ref_'),
-            'transaction_id' => $transactionId,
-            'amount' => $amount,
-            'timestamp' => time()
-        ];
-    }
-
-    /**
-     * Detect card type from number
-     *
-     * @param string $cardNumber Card number
-     * @return string Card type (visa, mastercard, amex, etc.)
-     */
-    private function detectCardType(string $cardNumber): string
-    {
-        $firstDigit = substr($cardNumber, 0, 1);
-
-        switch ($firstDigit) {
-            case '4':
-                return 'visa';
-            case '5':
-                return 'mastercard';
-            case '3':
-                return 'amex';
-            default:
-                return 'unknown';
-        }
-    }
-
-    /**
-     * Send payment receipt via notification service
-     *
-     * @param string $email Customer email
-     * @param array $paymentData Payment transaction data
-     * @return void
-     */
-    private function sendPaymentReceipt(string $email, array $paymentData): void
-    {
         try {
-            // External API call to notification-service
             $response = $this->httpClient->post(
-                $this->notificationService . '/api/notifications/send',
-                [
-                    'json' => [
-                        'recipient' => $email,
-                        'template' => 'payment_receipt',
-                        'data' => [
-                            'transaction_id' => $paymentData['transaction_id'],
-                            'amount' => $paymentData['amount'],
-                            'timestamp' => $paymentData['timestamp']
-                        ]
-                    ]
-                ]
+                $this->paymentServiceUrl . '/api/payments/' . $transactionId . '/refund',
+                ['json' => ['amount' => $amount]]
             );
+
+            return json_decode($response->getBody(), true);
         } catch (\Exception $e) {
-            // Log error but don't fail payment
-            error_log("Failed to send payment receipt: " . $e->getMessage());
+            return [
+                'success' => false,
+                'error' => 'Refund service unavailable'
+            ];
         }
     }
 }
