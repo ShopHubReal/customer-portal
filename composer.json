@@ -1,0 +1,17 @@
+{
+    "name": "shophub/customer-portal",
+    "description": "ShopHub Customer Portal - Legacy PHP Monolith",
+    "type": "project",
+    "require": {
+        "php": "^8.1",
+        "laravel/framework": "^11.0",
+        "guzzlehttp/guzzle": "^7.8"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
